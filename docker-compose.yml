@@ -1,0 +1,37 @@
+version: '3.8'
+
+services:
+  mcp-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mcp-server
+    ports:
+      - "8050:8050"
+    networks:
+      - n8n-mcp-network
+
+  n8n:
+    image: n8nio/n8n
+    container_name: n8n
+    # This port mapping allows your host machine (React app) to access n8n on localhost:5678
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_PORT=5678
+      # Optional: To make webhooks work correctly from outside the Docker network (e.g., your host),
+      # you might need to set the public URL.
+      # - N8N_HOST=localhost 
+      # - N8N_PROTOCOL=http
+    volumes:
+      - ./n8n-data:/home/node/.n8n
+    networks:
+      - n8n-mcp-network
+    restart: always
+
+
+networks:
+  # This is the custom bridge network for the services to talk to each other
+  n8n-mcp-network:
+    driver: bridge
+
