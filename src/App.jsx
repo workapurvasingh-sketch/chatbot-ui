@@ -1,152 +1,238 @@
+// src/App.jsx
 import React, { useState, useRef, useEffect } from 'react';
+import ChatMessages from './components/ChatMessages';
+import ChatInput from './components/ChatInput';
+import { sendMessageToWebhook, getSuggestions } from './services/apiService';
+import { useChatSession } from './hooks/useChatSession';
+import { QUICK_ACTIONS } from './utils/constants';
 
-function App() {
-  const [messages, setMessages] = useState([
-    { id: 1, text: 'Hello! How can I help you today?', sender: 'bot', timestamp: new Date() }
-  ]);
+// Get iframe configuration from URL parameters or postMessage
+const getIframeConfig = () => {
+  const urlParams = new URLSearchParams(window.location.search);
+  return {
+    accessToken: urlParams.get('accessToken') || '',
+    baseUrl: import.meta.env.VITE_BASE_URL || 'http://localhost:8000',
+    serverUrl: urlParams.get('serverUrl') || '',
+    hideControls: urlParams.get('hideControls') === 'true'
+  };
+};
+
+// State management hooks
+const useChatState = () => {
+  const [messages, setMessages] = useState([]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [suggestions, setSuggestions] = useState(QUICK_ACTIONS); // Start with default suggestions
+  const [config, setConfig] = useState(getIframeConfig());
+
+  return {
+    messages,
+    setMessages,
+    inputValue,
+    setInputValue,
+    isLoading,
+    setIsLoading,
+    suggestions,
+    setSuggestions,
+    config,
+    setConfig
+  };
+};
+
+function App() {
+  const chatState = useChatState();
+  const threadId = useChatSession();
   const messagesEndRef = useRef(null);
+  const inputRef = useRef(null);
+  const suggestionsFetchedRef = useRef(false);
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [chatState.messages]);
+
+  // Fetch suggestions on component mount (only once)
+  useEffect(() => {
+    if (suggestionsFetchedRef.current) {
+      console.log('Suggestions already fetched, skipping...');
+      return;
+    }
+
+    const fetchSuggestions = async () => {
+      try {
+        console.log('Fetching suggestions...');
+        suggestionsFetchedRef.current = true;
+        const fetchedSuggestions = await getSuggestions(threadId, chatState.config.baseUrl);
+        console.log('Fetched suggestions:', fetchedSuggestions);
+
+        // Transform suggestions to match the expected format
+        // API returns array of objects with 'prompt' field
+        let suggestionsArray = [];
+        if (Array.isArray(fetchedSuggestions)) {
+          suggestionsArray = fetchedSuggestions.map(item =>
+            typeof item === 'object' && item.prompt ? item.prompt : item
+          );
+        } else if (fetchedSuggestions && Array.isArray(fetchedSuggestions.suggestions)) {
+          suggestionsArray = fetchedSuggestions.suggestions.map(item =>
+            typeof item === 'object' && item.prompt ? item.prompt : item
+          );
+        }
+
+        const formattedSuggestions = suggestionsArray.map((suggestion) => ({
+          title: suggestion.length > 30 ? `${suggestion.substring(0, 30)}...` : suggestion,
+          subtitle: 'Suggested question',
+          action: suggestion
+        }));
+
+        console.log('Formatted suggestions:', formattedSuggestions);
+        chatState.setSuggestions(formattedSuggestions);
+      } catch (error) {
+        console.error('Failed to fetch suggestions:', error);
+        // Fallback to static suggestions if API fails
+        chatState.setSuggestions(QUICK_ACTIONS);
+      }
+    };
+
+    fetchSuggestions();
+  }, []); // Empty dependency array - only run once on mount
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+  const sendMessage = async (messageInput = chatState.inputValue) => {
+    if (!messageInput.trim() || chatState.isLoading) return;
 
-  const sendMessage = async () => {
-    if (!inputValue.trim()) return;
+    chatState.setInputValue('');
+    chatState.setIsLoading(true);
+
+    const currentTime = new Date();
 
     const userMessage = {
-      id: Date.now(),
-      text: inputValue,
+      id: `user-${currentTime.getTime()}`,
+      text: messageInput,
       sender: 'user',
-      timestamp: new Date()
+      timestamp: currentTime
     };
 
-    setMessages(prev => [...prev, userMessage]);
-    setInputValue('');
-    setIsLoading(true);
+    // Add user message and bot placeholder together
+    const botMessage = {
+      id: `bot-${currentTime.getTime() + 1}`,
+      text: 'Thinking...',
+      sender: 'bot',
+      timestamp: new Date(currentTime.getTime() + 1),
+      suggestions: [],
+      isThinking: true
+    };
+
+    chatState.setMessages(prev => [...prev, userMessage, botMessage]);
+
+    let currentBotMessage = botMessage;
+    let fullResponse = '';
+    let suggestions = [];
 
     try {
-      // Replace with your n8n webhook URL (use container name if running in Docker)
-      const webhookUrl = 'http://localhost:5678/webhook-test/chat';
+      console.log('Starting message send...');
+      const responseData = await sendMessageToWebhook(messageInput, threadId, (chunk) => {
+        console.log('Received streaming chunk:', chunk);
 
-      const response = await fetch(webhookUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          message: inputValue,
-          userId: 'user123', // You can generate or use a unique identifier
-          timestamp: new Date().toISOString()
-        })
-      });
+        // Handle streaming chunks - simplified to just text
+        if (chunk.event_type === 'text' && chunk.token) {
+          fullResponse += chunk.token;
+          console.log('Updated full response:', fullResponse);
 
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+          // Update the message in state
+          chatState.setMessages(prev =>
+            prev.map(msg =>
+              msg.id === currentBotMessage.id
+                ? { ...msg, text: fullResponse, isThinking: false }
+                : msg
+            )
+          );
+        }
+      }, chatState.config.baseUrl, chatState.config.accessToken);
+
+      console.log('Stream complete, final response:', responseData);
+
+      // If no streaming worked, use the fallback response
+      if (responseData && (!responseData.isStreamComplete && responseData.output)) {
+        const finalText = responseData.output || responseData.message || responseData.response || 'Thank you for your message. Our support team will get back to you soon.';
+
+        chatState.setMessages(prev =>
+          prev.map(msg =>
+            msg.id === currentBotMessage.id
+              ? {
+                  ...msg,
+                  text: finalText,
+                  suggestions: responseData.suggestions || []
+                }
+              : msg
+          )
+        );
       }
-
-      const data = await response.json();
-
-      // Assuming n8n returns a response message
-      const botMessage = {
-        id: Date.now() + 1,
-        text: data.output || 'Thank you for your message. Our support team will get back to you soon.',
-        sender: 'bot',
-        timestamp: new Date()
-      };
-
-      setMessages(prev => [...prev, botMessage]);
 
     } catch (error) {
       console.error('Error sending message:', error);
+
+      // Replace the placeholder with error message
       const errorMessage = {
-        id: Date.now() + 1,
+        id: currentBotMessage.id,
         text: 'Sorry, I\'m having trouble connecting right now. Please try again later.',
         sender: 'bot',
-        timestamp: new Date()
+        timestamp: new Date(),
+        suggestions: []
       };
-      setMessages(prev => [...prev, errorMessage]);
+
+      chatState.setMessages(prev =>
+        prev.map(msg =>
+          msg.id === currentBotMessage.id ? errorMessage : msg
+        )
+      );
     } finally {
-      setIsLoading(false);
+      chatState.setIsLoading(false);
     }
   };
 
+
+
+  const handleSendMessage = (message) => {
+    chatState.setInputValue(message);
+    setTimeout(() => sendMessage(), 100);
+  };
+
   const handleKeyPress = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !chatState.isLoading) {
       e.preventDefault();
       sendMessage();
     }
   };
 
   return (
-    <div className="flex flex-col h-screen bg-gray-50">
-      {/* Header */}
-      <div className="bg-blue-600 text-white p-4 shadow-md">
-        <h1 className="text-xl font-semibold text-center">Customer Support Chat</h1>
-      </div>
-
-      {/* Messages Container */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        <div className="max-w-4xl mx-auto space-y-4">
-          {messages.map((message) => (
-            <div
-              key={message.id}
-              className={`flex ${message.sender === 'user' ? 'justify-end' : 'justify-start'}`}
-            >
-              <div
-                className={`max-w-xs md:max-w-md lg:max-w-lg xl:max-w-xl p-3 rounded-lg ${
-                  message.sender === 'user'
-                    ? 'bg-blue-600 text-white rounded-br-none'
-                    : 'bg-white text-gray-800 rounded-bl-none shadow-md'
-                }`}
-              >
-                <p className="text-sm">{message.text}</p>
-                <p className="text-xs opacity-70 mt-1">
-                  {message.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </p>
-              </div>
-            </div>
-          ))}
-
-          {isLoading && (
-            <div className="flex justify-start">
-              <div className="max-w-xs md:max-w-md lg:max-w-lg xl:max-w-xl bg-white p-3 rounded-lg rounded-bl-none shadow-md">
-                <div className="flex space-x-1">
-                  <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"></div>
-                  <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0.1s' }}></div>
-                  <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></div>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-        <div ref={messagesEndRef} />
-      </div>
-
-      {/* Input Area */}
-      <div className="border-t bg-white p-4">
-        <div className="max-w-4xl mx-auto flex space-x-2">
-          <input
-            type="text"
-            value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
-            onKeyPress={handleKeyPress}
-            placeholder="Type your message..."
-            className="flex-1 p-3 border border-gray-300 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            disabled={isLoading}
+    <div className="flex flex-col h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
+      {/* Chat Messages */}
+      <div className="flex-1 overflow-y-auto p-4 md:p-6">
+        <div className="max-w-4xl mx-auto">
+          <ChatMessages
+            currentMessages={chatState.messages}
+            isLoading={chatState.isLoading}
+            onSuggestionClick={chatState.setInputValue}
+            messagesEndRef={messagesEndRef}
           />
-          <button
-            onClick={sendMessage}
-            disabled={isLoading || !inputValue.trim()}
-            className="bg-blue-600 text-white px-6 py-3 rounded-full hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            Send
-          </button>
+        </div>
+      </div>
+
+      {/* Input Section */}
+      <div className="p-4 md:p-6 border-t border-gray-200/50 bg-white/50 backdrop-blur-sm">
+        <div className="max-w-4xl mx-auto">
+          <ChatInput
+            value={chatState.inputValue}
+            onChange={chatState.setInputValue}
+            onSend={sendMessage}
+            onKeyPress={handleKeyPress}
+            isLoading={chatState.isLoading}
+            quickActions={chatState.suggestions}
+            onQuickActionClick={handleSendMessage}
+            inputRef={inputRef}
+          />
         </div>
       </div>
     </div>
