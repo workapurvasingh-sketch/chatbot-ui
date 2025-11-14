@@ -1,4 +1,6 @@
-// src/services/apiService.js
+// src/services/apiService.ts
+import { StreamingChunk, ApiResponse, SuggestionsResponse } from '../types';
+
 const API_CONFIG = {
   baseURL: import.meta.env.VITE_BASE_URL,
   agentId: import.meta.env.VITE_AGENT_ID,
@@ -8,7 +10,13 @@ const API_CONFIG = {
   }
 };
 
-export const sendMessageToWebhook = async (message, threadId, onChunk, baseUrl = API_CONFIG.baseURL, accessToken) => {
+export const sendMessageToWebhook = async (
+  message: string,
+  threadId: string,
+  onChunk: (chunk: StreamingChunk) => void,
+  baseUrl: string = API_CONFIG.baseURL,
+  accessToken?: string
+): Promise<ApiResponse | null> => {
   const params = new URLSearchParams({
     agent_id: API_CONFIG.agentId,
     message: message,
@@ -19,7 +27,7 @@ export const sendMessageToWebhook = async (message, threadId, onChunk, baseUrl =
 
   console.log('Making request to:', webhookUrl);
 
-  const headers = {
+  const headers: Record<string, string> = {
     'accept': 'application/json',
   };
 
@@ -106,32 +114,20 @@ export const sendMessageToWebhook = async (message, threadId, onChunk, baseUrl =
   }
 };
 
-export const initiateChat = async (sessionId) => {
-  try {
-    const response = await fetch(API_CONFIG.baseURL + '/initiate-chat', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${localStorage.getItem('access_token')}`,
-        'accept': 'application/json'
-      },
-      body: new URLSearchParams({ session_id: sessionId }).toString()
-    });
-
-    return response.ok;
-  } catch (error) {
-    console.error('Failed to initiate chat:', error);
-    return false;
-  }
-};
-
-export const getSuggestions = async (threadId, baseUrl = API_CONFIG.baseURL) => {
+export const getSuggestions = async (threadId: string, baseUrl: string = API_CONFIG.baseURL, accessToken?: string): Promise<any[]> => {
   try {
     console.log('Fetching suggestions from:', baseUrl + API_CONFIG.endpoints.suggestions);
+    const headers: Record<string, string> = {
+      'accept': 'application/json',
+    };
+
+    if (accessToken) {
+      headers['Authorization'] = `Bearer ${accessToken}`;
+    }
+
     const response = await fetch(baseUrl + API_CONFIG.endpoints.suggestions, {
       method: 'GET',
-      headers: {
-        'accept': 'application/json',
-      }
+      headers
     });
 
     console.log('Suggestions response status:', response.status);

@@ -1,13 +1,14 @@
-// src/App.jsx
+// src/App.tsx
 import React, { useState, useRef, useEffect } from 'react';
 import ChatMessages from './components/ChatMessages';
 import ChatInput from './components/ChatInput';
 import { sendMessageToWebhook, getSuggestions } from './services/apiService';
 import { useChatSession } from './hooks/useChatSession';
 import { QUICK_ACTIONS } from './utils/constants';
+import { Message, QuickAction, ChatConfig, ChatState, StreamingChunk, ApiResponse } from './types';
 
 // Get iframe configuration from URL parameters or postMessage
-const getIframeConfig = () => {
+const getIframeConfig = (): ChatConfig => {
   const urlParams = new URLSearchParams(window.location.search);
   return {
     accessToken: urlParams.get('accessToken') || '',
@@ -18,12 +19,12 @@ const getIframeConfig = () => {
 };
 
 // State management hooks
-const useChatState = () => {
-  const [messages, setMessages] = useState([]);
-  const [inputValue, setInputValue] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [suggestions, setSuggestions] = useState(QUICK_ACTIONS); // Start with default suggestions
-  const [config, setConfig] = useState(getIframeConfig());
+const useChatState = (): ChatState => {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [inputValue, setInputValue] = useState<string>('');
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [suggestions, setSuggestions] = useState<QuickAction[]>(QUICK_ACTIONS); // Start with default suggestions
+  const [config, setConfig] = useState<ChatConfig>(getIframeConfig());
 
   return {
     messages,
@@ -42,9 +43,9 @@ const useChatState = () => {
 function App() {
   const chatState = useChatState();
   const threadId = useChatSession();
-  const messagesEndRef = useRef(null);
-  const inputRef = useRef(null);
-  const suggestionsFetchedRef = useRef(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const suggestionsFetchedRef = useRef<boolean>(false);
 
   useEffect(() => {
     scrollToBottom();
@@ -61,19 +62,19 @@ function App() {
       try {
         console.log('Fetching suggestions...');
         suggestionsFetchedRef.current = true;
-        const fetchedSuggestions = await getSuggestions(threadId, chatState.config.baseUrl);
+        const fetchedSuggestions = await getSuggestions(threadId, chatState.config.baseUrl, chatState.config.accessToken);
         console.log('Fetched suggestions:', fetchedSuggestions);
 
         // Transform suggestions to match the expected format
         // API returns array of objects with 'prompt' field
-        let suggestionsArray = [];
+        let suggestionsArray: string[] = [];
         if (Array.isArray(fetchedSuggestions)) {
-          suggestionsArray = fetchedSuggestions.map(item =>
-            typeof item === 'object' && item.prompt ? item.prompt : item
+          suggestionsArray = fetchedSuggestions.map((item: any) =>
+            typeof item === 'object' && item.prompt ? item.prompt : String(item)
           );
         } else if (fetchedSuggestions && Array.isArray(fetchedSuggestions.suggestions)) {
-          suggestionsArray = fetchedSuggestions.suggestions.map(item =>
-            typeof item === 'object' && item.prompt ? item.prompt : item
+          suggestionsArray = fetchedSuggestions.suggestions.map((item: any) =>
+            typeof item === 'object' && item.prompt ? item.prompt : String(item)
           );
         }
 
@@ -99,7 +100,7 @@ function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  const sendMessage = async (messageInput = chatState.inputValue) => {
+  const sendMessage = async (messageInput: string = chatState.inputValue): Promise<void> => {
     if (!messageInput.trim() || chatState.isLoading) return;
 
     chatState.setInputValue('');
@@ -107,7 +108,7 @@ function App() {
 
     const currentTime = new Date();
 
-    const userMessage = {
+    const userMessage: Message = {
       id: `user-${currentTime.getTime()}`,
       text: messageInput,
       sender: 'user',
@@ -115,7 +116,7 @@ function App() {
     };
 
     // Add user message and bot placeholder together
-    const botMessage = {
+    const botMessage: Message = {
       id: `bot-${currentTime.getTime() + 1}`,
       text: 'Thinking...',
       sender: 'bot',
@@ -128,7 +129,7 @@ function App() {
 
     let currentBotMessage = botMessage;
     let fullResponse = '';
-    let suggestions = [];
+    let suggestions: string[] = [];
 
     try {
       console.log('Starting message send...');
@@ -194,12 +195,12 @@ function App() {
 
 
 
-  const handleSendMessage = (message) => {
+  const handleSendMessage = (message: string): void => {
     chatState.setInputValue(message);
     setTimeout(() => sendMessage(), 100);
   };
 
-  const handleKeyPress = (e) => {
+  const handleKeyPress = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if (e.key === 'Enter' && !e.shiftKey && !chatState.isLoading) {
       e.preventDefault();
       sendMessage();

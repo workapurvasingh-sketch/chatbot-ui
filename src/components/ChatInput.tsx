@@ -1,9 +1,21 @@
 import React, { useEffect, useRef } from 'react';
+import { QuickAction } from '../types';
 
-const ChatInput = ({ value, onChange, onSend, onKeyPress, isLoading, quickActions, onQuickActionClick, inputRef }) => {
-  const textareaRef = useRef(null);
+interface ChatInputProps {
+  value: string;
+  onChange: (value: string) => void;
+  onSend: () => void;
+  onKeyPress: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  isLoading: boolean;
+  quickActions: QuickAction[];
+  onQuickActionClick: (action: string) => void;
+  inputRef: React.RefObject<HTMLTextAreaElement | null>;
+}
 
-  const handleSubmit = (e) => {
+const ChatInput: React.FC<ChatInputProps> = ({ value, onChange, onSend, onKeyPress, isLoading, quickActions, onQuickActionClick, inputRef }) => {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!isLoading && value.trim()) {
       onSend();
